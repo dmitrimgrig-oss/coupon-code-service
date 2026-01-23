@@ -1,0 +1,79 @@
+### Coupon Service API Requests
+### Use IntelliJ's HTTP Client to run these (click the green play button)
+### Select environment (local/docker) from the dropdown next to the run button
+
+### ============================================
+### CREATE CODES
+### ============================================
+
+### Create a batch of promo codes
+POST http://localhost:8080/api/codes
+Content-Type: application/json
+
+{
+  "campaign": "Summer Sale 2024",
+  "codes": ["SUMMER-001", "SUMMER-002", "SUMMER-003"],
+  "discountPercent": 20,
+  "expiresAt": "2040-09-01T00:00:00Z"
+}
+
+### Create codes without expiration
+POST http://localhost:8080/api/codes
+Content-Type: application/json
+
+{
+  "campaign": "Welcome Offer",
+  "codes": ["WELCOME-10"],
+  "discountPercent": 10
+}
+
+### ============================================
+### REDEEM CODES
+### ============================================
+
+### Redeem a code
+POST http://localhost:8080/api/codes/SUMMER-001/redeem
+Content-Type: application/json
+
+{
+  "userId": "user-12345"
+}
+
+### Try to redeem the same code again (should fail)
+POST http://localhost:8080/api/codes/SUMMER-001/redeem
+Content-Type: application/json
+
+{
+  "userId": "user-67890"
+}
+
+### Redeem a different code
+POST http://localhost:8080/api/codes/SUMMER-002/redeem
+Content-Type: application/json
+
+{
+  "userId": "user-12345"
+}
+
+### ============================================
+### TEST SCENARIOS
+### ============================================
+
+### Create an expired code (for testing expiration logic)
+POST http://localhost:8080/api/codes
+Content-Type: application/json
+
+{
+  "campaign": "Expired Test",
+  "codes": ["EXPIRED-001"],
+  "discountPercent": 5,
+  "expiresAt": "2020-01-01T00:00:00Z"
+}
+
+### Try to redeem expired code
+POST http://localhost:8080/api/codes/EXPIRED-001/redeem
+Content-Type: application/json
+
+{
+  "userId": "user-test"
+}
