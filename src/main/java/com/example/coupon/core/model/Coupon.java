@@ -61,7 +61,7 @@ public class Coupon {
     }
     
     public boolean isExpired() {
-        return expiresAt != null && Instant.now().isBefore(expiresAt);
+        return expiresAt != null && Instant.now().isAfter(expiresAt);
     }
     
     public boolean isValid() {
