@@ -23,18 +23,18 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.*;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * Integration tests for the Coupon API.
- * 
+ * <p>
  * Note: These tests require Redis and Kafka to be running.
  * Use docker-compose up -d before running.
  */
@@ -135,12 +135,35 @@ class CouponControllerIntegrationTest {
         RedeemCodeRequest request = new RedeemCodeRequest("user-789");
         String requestBody = objectMapper.writeValueAsString(request);
 
-        mockMvc.perform(post("/api/codes/{code}/redeem", code)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(requestBody));
-        
-        mockMvc.perform(post("/api/codes/{code}/redeem", code)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(requestBody));
+        // Two threads, both waiting for the latch
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch latch = new CountDownLatch(1);
+
+        Callable<Integer> task = () -> {
+            latch.await(); // both threads start at the same time
+            return mockMvc.perform(post("/api/codes/{code}/redeem", code)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(requestBody))
+                    .andReturn()
+                    .getResponse()
+                    .getStatus();
+        };
+
+        Future<Integer> first = executor.submit(task);
+        Future<Integer> second = executor.submit(task);
+
+        latch.countDown(); // release both threads simultaneously
+
+        int status1 = first.get();
+        int status2 = second.get();
+
+        executor.shutdown();
+
+        // One must succeed (200), one must fail (409)
+        List<Integer> statuses = List.of(status1, status2);
+
+        // Assert one success and one failure
+        assertTrue(statuses.contains(200), "One request should succeed");
+        assertTrue(statuses.stream().anyMatch(s -> s == 409), "One request should fail");
     }
 }

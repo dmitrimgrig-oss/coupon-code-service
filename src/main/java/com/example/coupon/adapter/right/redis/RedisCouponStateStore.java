@@ -5,15 +5,13 @@ import com.example.coupon.core.model.CouponCode;
 import com.example.coupon.core.port.right.CouponStateStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.redis.connection.ReturnType;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.TimeUnit;
 
 @Component
@@ -72,29 +70,40 @@ public class RedisCouponStateStore implements CouponStateStore {
     
     @Override
     public boolean markAsRedeemed(CouponCode code, String userId) {
-        Optional<Coupon> couponOpt = findByCode(code);
-        if (couponOpt.isEmpty()) {
-            return false;
-        }
-        
-        Coupon coupon = couponOpt.get();
-        if (coupon.isRedeemed()) {
-            return false;
-        }
-        
         String key = COUPON_KEY_PREFIX + code.value();
-        redisTemplate.opsForHash().put(key, "redeemed", "true");
-        redisTemplate.opsForHash().put(key, "redeemedAt", Instant.now().toString());
-        redisTemplate.opsForHash().put(key, "redeemedBy", userId);
-        redisTemplate.opsForSet().add(USED_CODES_SET, code.value());
-        
-        return true;
+
+        String script =
+                "local redeemed = redis.call('HGET', KEYS[1], 'redeemed') " +
+        "if redeemed == false or redeemed == 'false' then " +
+        "  redis.call('HSET', KEYS[1], 'redeemed', 'true') " +
+        "  redis.call('HSET', KEYS[1], 'redeemedAt', ARGV[1]) " +
+        "  redis.call('HSET', KEYS[1], 'redeemedBy', ARGV[2]) " +
+        "  redis.call('SADD', KEYS[2], KEYS[1]) " +
+        "  return 1 " +
+        "else " +
+        "  return 0 " +
+        "end";
+
+        Long result = redisTemplate.execute(
+                (RedisCallback<Long>) connection ->
+                        connection.scriptingCommands().eval(
+                                script.getBytes(),
+                                ReturnType.INTEGER,
+                                2,
+                                key.getBytes(),
+                                USED_CODES_SET.getBytes(),
+                                Instant.now().toString().getBytes(),
+                                userId.getBytes()
+                        )
+        );
+
+        return result != null && result == 1;
     }
     
     @Override
     public boolean exists(CouponCode code) {
         String key = COUPON_KEY_PREFIX + code.value();
-        return Boolean.TRUE.equals(redisTemplate.hasKey(key));
+        return redisTemplate.hasKey(key);
     }
     
     private Map<String, Object> couponToHash(Coupon coupon) {
