@@ -36,53 +36,51 @@ public class RedeemCodeHandler implements RedeemCodeUseCase {
         this.eventPublisher = eventPublisher;
         this.fraudDetection = fraudDetection;
     }
-    
+
     @Override
     public RedemptionResult execute(RedeemCodeCommand command) {
-        log.info("Processing redemption for code: {} by user: {}", command.code(), command.userId());
-
         CouponCode couponCode = CouponCode.of(command.code());
+        log.info("Redeeming coupon {} for user {}", couponCode.value(), command.userId());
 
-        // Lookup coupon
         Optional<Coupon> couponOpt = stateStore.findByCode(couponCode);
         if (couponOpt.isEmpty()) {
-            return RedemptionResult.notFound(command.code());
+            log.debug("Coupon {} not found", couponCode.value());
+            return RedemptionResult.notFound(couponCode.value());
         }
 
         Coupon coupon = couponOpt.get();
 
-        // Check expiration
         if (coupon.isExpired()) {
-            return RedemptionResult.expired(couponCode.toString());
+            log.debug("Coupon {} expired at {}", couponCode.value(), coupon.getExpiresAt());
+            return RedemptionResult.expired(couponCode.value());
         }
 
-        // Check if already redeemed
         if (coupon.isRedeemed()) {
-            return RedemptionResult.alreadyRedeemed(couponCode.toString());
+            log.debug("Coupon {} already redeemed", couponCode.value());
+            return RedemptionResult.alreadyRedeemed(couponCode.value());
         }
 
-        // Check for fraud
         FraudCheckResult fraudResult;
         try {
-            fraudResult = fraudDetection.check(couponCode.toString(), command.userId());
+            fraudResult = fraudDetection.check(couponCode.value(), command.userId());
         } catch (FraudDetectionPort.FraudServiceUnavailableException e) {
-            return RedemptionResult.fraudCheckUnavailable(couponCode.toString());
+            log.warn("Fraud service unavailable for coupon {}", couponCode.value());
+            return RedemptionResult.fraudCheckUnavailable(couponCode.value());
         }
 
         if (!fraudResult.approved()) {
-            return RedemptionResult.fraudDetected(couponCode.toString());
+            log.warn("Fraud detected for coupon {} and user {}", couponCode.value(), command.userId());
+            return RedemptionResult.fraudDetected(couponCode.value());
         }
 
-        // Attempt atomic redemption in state store
         boolean redeemed = stateStore.markAsRedeemed(couponCode, command.userId());
         if (!redeemed) {
-            // Another user redeemed it first (race condition)
-            return RedemptionResult.alreadyRedeemed(couponCode.toString());
+            log.debug("Concurrent redemption detected for coupon {}", couponCode.value());
+            return RedemptionResult.alreadyRedeemed(couponCode.value());
         }
 
-        // Publish event on success
         eventPublisher.publish(CodeRedeemedEvent.from(
-                couponCode.toString(),
+                couponCode.value(),
                 command.userId(),
                 coupon.getDiscountPercent(),
                 Instant.now()
